@@ -34,7 +34,7 @@ if not base_url or not user or not pwd:
     )
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=False)
+    browser = p.chromium.launch(headless=False, channel="chrome")
     context = browser.new_context()
     page = context.new_page()
     try:
