@@ -3,5 +3,6 @@
     "git.decorations.enabled": false,
     "workbench.colorCustomizations": {
         "gitDecoration.ignoredResourceForeground": "#C5C5C5"
-    }
+    },
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
 }
