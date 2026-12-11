@@ -119,6 +119,56 @@ class FuelRequestsPage(BasePage):
     def status_tab(self, name):
         return self.page.get_by_role("tab", name=name, exact=True)
 
+    def request_row(self, flight_number):
+        return self.page.get_by_role("row").filter(has_text=flight_number)
+
+    def open_request(self, flight_number):
+        row = self.request_row(flight_number)
+        expect(row).to_be_visible()
+        row.get_by_role(
+            "button", name=re.compile(r"^Actions for ")
+        ).click()
+        self.page.get_by_role(
+            "menuitem", name="View details and audit", exact=True
+        ).click()
+        details = self.page.get_by_role("dialog")
+        expect(details).to_be_visible()
+        expect(details).to_contain_text(flight_number)
+        expect(
+            details.get_by_text(re.compile(r"audit", re.I)).first
+        ).to_be_visible()
+        return details
+
+    def cancel_request(self, flight_number):
+        pending_tab = self.status_tab("Pending review")
+        pending_tab.click()
+        expect(pending_tab).to_have_attribute("aria-selected", "true")
+
+        details = self.open_request(flight_number)
+        details.get_by_role(
+            "button", name=re.compile(r"^Cancel request$", re.I)
+        ).click()
+
+        confirmation = self.page.get_by_role(
+            "dialog", name="Cancel fuel request?", exact=True
+        )
+        expect(confirmation).to_be_visible()
+        confirmation.get_by_role(
+            "button",
+            name=re.compile(
+                r"^(?:Yes,\s*)?Cancel(?: request)?$|^Confirm$", re.I
+            ),
+        ).click()
+
+        expect(details).to_contain_text("Cancelled")
+        details.get_by_role("button", name="Close", exact=True).first.click()
+        expect(details).to_be_hidden()
+
+        cancelled_tab = self.status_tab("Cancelled")
+        cancelled_tab.click()
+        expect(cancelled_tab).to_have_attribute("aria-selected", "true")
+        expect(self.request_row(flight_number)).to_be_visible()
+
     def select_authorization_type(self, name):
         self.authorization_type_input.click()
         self.page.get_by_role("option", name=name, exact=True).click()
@@ -139,7 +189,9 @@ class FuelRequestsPage(BasePage):
 
     def select_flight_type(self, name):
         self.flight_type_input.click()
-        self.page.get_by_role("option", name=name, exact=True).click()
+        self.page.get_by_role(
+            "option", name=re.compile(rf"^{re.escape(name)}$", re.I)
+        ).click()
 
     def city_field(self, field_name):
         return self.page.get_by_role(
@@ -157,12 +209,9 @@ class FuelRequestsPage(BasePage):
             options.first.click()
             return
         preferred_option = self.page.get_by_role(
-            "option", name=name, exact=True
+            "option", name=re.compile(re.escape(name), re.I)
         )
-        if preferred_option.count():
-            preferred_option.click()
-        else:
-            options.first.click()
+        preferred_option.click()
 
     def fill_required_fields(
         self,
@@ -171,13 +220,15 @@ class FuelRequestsPage(BasePage):
         next_city=None,
         destination_city=None,
         authorization_type="Specific (one flight)",
+        station=None,
+        aircraft=None,
     ):
         self.select_authorization_type(authorization_type)
         self.flight_number_input.fill(flight_no)
         self.expected_volume_input.fill("100")
         if authorization_type == "Fixed (a period)":
-            self.select_station(fixed=True)
-            self.select_aircraft(fixed=True)
+            self.select_station(station, fixed=True)
+            self.select_aircraft(aircraft, fixed=True)
             valid_from = (datetime.now() + timedelta(days=1)).strftime(
                 "%Y-%m-%d"
             )
@@ -186,8 +237,8 @@ class FuelRequestsPage(BasePage):
             self.select_option()
             return
 
-        self.select_station()
-        self.select_aircraft()
+        self.select_station(station)
+        self.select_aircraft(aircraft)
         self.select_flight_type("Domestic")
         fueling_time = (datetime.now() + timedelta(days=1)).replace(
             hour=5, minute=0, second=0, microsecond=0
@@ -214,6 +265,21 @@ class FuelRequestsPage(BasePage):
         except PlaywrightTimeoutError:
             return False
         return True
+
+    def save_draft(self):
+        self.save_draft_button.click()
+        expect(self.failed_submit_toast).to_be_hidden(timeout=3000)
+        expect(self.save_draft_button).to_be_hidden(timeout=10000)
+
+    def download_pdf(self):
+        self.page.get_by_role(
+            "button", name="Download", exact=True
+        ).click()
+        with self.page.expect_download() as download_info:
+            self.page.get_by_role(
+                "menuitem", name="Download as PDF", exact=True
+            ).click()
+        return download_info.value
 
     def close_new_request(self):
         if not self.save_draft_button.is_visible():

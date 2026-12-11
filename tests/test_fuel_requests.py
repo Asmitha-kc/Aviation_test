@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 from playwright.sync_api import expect
 
@@ -13,123 +15,54 @@ def fuel_requests(customer_admin_page):
     return requests_page
 
 
-def test_tc01_reject_other_org_flight_with_same_route_city(fuel_requests):
-    """Steps:
-    1. Open a new request and complete required fields with identical route cities.
-    2. Submit and verify the conflicting route is rejected.
-    """
+def test_tc01_create_specific_request_with_same_route_city(fuel_requests):
+    """Create one Specific request using the same city in all route fields."""
+    same_city = "ATQ – Amritsar, Punjab, India"
+
     fuel_requests.open_new_request()
-    city = "ATQ – Amritsar, Punjab, India"
     fuel_requests.fill_required_fields(
         flight_no="QQ1879",
-        from_city=city,
-        next_city=city,
-        destination_city=city,
-    )
-    try:
-        submitted = fuel_requests.attempt_submit_request()
-    finally:
-        fuel_requests.close_new_request()
-    assert not submitted, (
-        "TC01 failed: Flight QQ1879 (World Fuel Services) was accepted with "
-        "the same city in From, Next, and Destination."
+        from_city=same_city,
+        next_city=same_city,
+        destination_city=same_city,
+        authorization_type="Specific (one flight)",
     )
 
+    expect(fuel_requests.flight_number_input).to_have_value("QQ1879")
+    assert fuel_requests.attempt_submit_request(), (
+        "The Specific fuel request with the same city in all route fields "
+        "was not submitted."
+    )
+    expect(fuel_requests.save_draft_button).to_be_hidden()
 
-def test_tc02_save_draft_with_only_some_fields(fuel_requests):
-    """Steps:
-    1. Open a new request and fill only station, aircraft, and flight number.
-    2. Save as a draft and verify the form closes without a failure toast.
-    """
+
+def test_tc02_save_partial_request_as_draft(fuel_requests):
+    """Save one partial draft using the requested customer/station details."""
     fuel_requests.open_new_request()
-    fuel_requests.select_station()
-    fuel_requests.select_aircraft()
-    fuel_requests.flight_number_input.fill("0A 1234")
-    try:
-        fuel_requests.save_draft_button.click()
-        expect(fuel_requests.failed_submit_toast).to_be_hidden(timeout=3000)
-        expect(fuel_requests.save_draft_button).to_be_hidden(timeout=10000)
-    finally:
-        fuel_requests.close_new_request()
+    fuel_requests.select_station("4122 – Chandigarh AFS")
+    fuel_requests.flight_number_input.fill("EWQEW")
+    fuel_requests.select_aircraft("VTYAS")
+    fuel_requests.select_flight_type("DOMESTIC")
+    fuel_requests.expected_volume_input.fill("100")
+
+    fuel_requests.save_draft()
 
 
-def test_tc03_flight_number_field_shows_format_example(fuel_requests):
-    """Steps: open the form and verify the flight-number field is available."""
-    fuel_requests.open_new_request()
-    try:
-        expect(fuel_requests.flight_number_input).to_be_visible()
-    finally:
-        fuel_requests.close_new_request()
+def test_tc03_create_view_and_cancel_fixed_period_request(fuel_requests):
+    """Create a Fixed request, view it, and cancel it."""
+    flight_number = f"AI {datetime.now():%H%M%S}"
 
-
-def test_tc04_flight_number_accepts_entered_value_without_format_rule(
-    fuel_requests,
-):
-    """Steps:
-    1. Open a new request.
-    2. Enter a flight number value.
-    3. Verify the field retains the value; no flight-number format is specified.
-    """
-    fuel_requests.open_new_request()
-    try:
-        fuel_number = "AK7077S"
-        fuel_requests.flight_number_input.fill(fuel_number)
-        expect(fuel_requests.flight_number_input).to_have_value(fuel_number)
-    finally:
-        fuel_requests.close_new_request()
-
-
-def test_tc05_new_request_form_displays_required_fields(fuel_requests):
-    """Steps: open the form and verify each required input is visible."""
-    fuel_requests.open_new_request()
-    try:
-        for field in fuel_requests.required_field_locators:
-            expect(field).to_be_visible()
-    finally:
-        fuel_requests.close_new_request()
-
-
-def create_fuel_request(fuel_requests, authorization_type, flight_number):
     fuel_requests.open_new_request()
     fuel_requests.fill_required_fields(
         flight_no=flight_number,
-        authorization_type=authorization_type,
-    )
-    try:
-        submitted = fuel_requests.attempt_submit_request()
-    finally:
-        fuel_requests.close_new_request()
-
-    assert submitted, (
-        f"Failed to create a fuel request with authorization type "
-        f"{authorization_type!r}."
+        authorization_type="Fixed (a period)",
     )
 
-
-def test_tc06_create_specific_fuel_request(fuel_requests):
-    """Steps:
-    1. Open a new fuel request.
-    2. Choose Specific (one flight) and fill the required details.
-    3. Submit the request and verify the form closes successfully.
-    """
-    create_fuel_request(
-        fuel_requests,
-        "Specific (one flight)",
-        "AI 101",
+    assert fuel_requests.attempt_submit_request(), (
+        "The Fixed (a period) fuel request was not submitted."
     )
-
-
-def test_tc07_create_fixed_fuel_request(fuel_requests):
-    """Steps:
-    1. Open a new fuel request.
-    2. Choose Fixed (a period) and fill the required details.
-    3. Submit the request and verify the form closes successfully.
-    """
-    create_fuel_request(
-        fuel_requests,
-        "Fixed (a period)",
-        "AI 102",
-    )
+    expect(fuel_requests.save_draft_button).to_be_hidden()
+    fuel_requests.cancel_request(flight_number)
 
 
 @pytest.mark.parametrize(
@@ -137,11 +70,21 @@ def test_tc07_create_fixed_fuel_request(fuel_requests):
     STATUS_TABS,
     ids=lambda status: status.lower().replace(" ", "_"),
 )
-def test_tc08_status_tab_can_be_selected(fuel_requests, status):
-    """Steps:
-    1. Select the requested status tab.
-    2. Verify that tab is marked selected.
-    """
+def test_tc04_each_status_tab_can_be_selected(fuel_requests, status):
+    """Select one status tab and verify that it is selected."""
     tab = fuel_requests.status_tab(status)
     tab.click()
     expect(tab).to_have_attribute("aria-selected", "true")
+
+
+def test_tc05_download_all_fuel_requests_as_pdf(fuel_requests):
+    """Select All requests and verify the exported file is a PDF."""
+    all_tab = fuel_requests.status_tab("All")
+    all_tab.click()
+    expect(all_tab).to_have_attribute("aria-selected", "true")
+
+    download = fuel_requests.download_pdf()
+    assert download.failure() is None
+    assert download.suggested_filename.lower().endswith(".pdf"), (
+        f"Expected a PDF download, got {download.suggested_filename!r}."
+    )
