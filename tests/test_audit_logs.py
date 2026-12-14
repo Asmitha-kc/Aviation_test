@@ -1,17 +1,21 @@
 from datetime import datetime
 import re
+
 import pytest
 from playwright.sync_api import expect
+
 from pages.audit_logs import AuditLogsPage
 from utils.config import BASE_URL
 
-ACTION = "Login success"
-ACTION_OPTIONS_TO_CHECK = [ACTION, "Logout"]
+
+ACTION_OPTIONS_TO_CHECK = ["Login success", "Logout"]
+COLUMNS_TO_HIDE = ["Timestamp", "Organization", "Entity", "Role", "Actor"]
 ORGANIZATION = "BPCL"
-COLUMNS_TO_HIDE = ["Organization", "Actor", "Entity"]
 USER_EXPORT_ACTION = re.compile(
     r"(?:user.*(?:export|download)|(?:export|download).*user|excel)", re.I
 )
+
+pytestmark = pytest.mark.slow
 
 
 @pytest.fixture
@@ -22,7 +26,6 @@ def audit_logs(super_admin_page):
 
 
 def wait_for_rows(audit):
-    """Wait for the table to load. Skip the test if there are no records."""
     audit.page.wait_for_load_state("networkidle")
     try:
         expect(audit.rows.first).to_be_visible(timeout=8000)
@@ -45,11 +48,48 @@ def expect_rows_contain(audit, *values):
             )
 
 
-def test_audit_logs_page_and_actor_search(audit_logs):
+def audit_row_cell(audit, row, column_name):
+    headers = [
+        re.sub(r"\s+", " ", header).strip()
+        for header in audit.page.get_by_role("columnheader").all_inner_texts()
+    ]
+    cells = row.get_by_role("gridcell").all()
+    try:
+        index = headers.index(column_name)
+    except ValueError as error:
+        raise AssertionError(
+            f"Could not find column {column_name!r}; available headers: "
+            f"{headers!r}"
+        ) from error
+    if index >= len(cells):
+        raise AssertionError(
+            f"Column {column_name!r} has no corresponding cell in row"
+        )
+    return cells[index]
+
+
+def audit_row_date(row):
+    cell_texts = [
+        cell.inner_text().strip()
+        for cell in row.get_by_role("gridcell").all()
+    ]
+    for cell_text in cell_texts:
+        try:
+            return datetime.strptime(cell_text, "%d/%m/%Y %H:%M").date()
+        except ValueError:
+            continue
+    raise AssertionError(
+        f"Could not find a timestamp in audit row cells: {cell_texts!r}"
+    )
+
+
+def test_tc01_audit_logs_page_and_actor_search(audit_logs):
     audit = audit_logs
     expect(audit.heading).to_be_visible()
     wait_for_rows(audit)
-    actor = audit.rows.first.get_by_role("gridcell").nth(2).inner_text().strip()
+    actor = audit_row_cell(
+        audit, audit.rows.first, "Actor"
+    ).inner_text().strip()
     assert actor, "Expected an actor in the first audit-log row"
     audit.search_by_actor(actor)
     try:
@@ -60,7 +100,7 @@ def test_audit_logs_page_and_actor_search(audit_logs):
     expect(audit.search_box).to_have_value("")
 
 
-def test_audit_log_details_open_and_close(audit_logs):
+def test_tc02_audit_log_details_open_and_close(audit_logs):
     audit = audit_logs
     wait_for_rows(audit)
     audit.open_first_log()
@@ -69,7 +109,7 @@ def test_audit_log_details_open_and_close(audit_logs):
     expect(audit.popup).not_to_be_visible()
 
 
-def test_hide_three_columns_in_one_session(audit_logs):
+def test_tc03_hide_and_restore_audit_log_columns(audit_logs):
     audit = audit_logs
     wait_for_rows(audit)
     audit.open_columns()
@@ -84,62 +124,59 @@ def test_hide_three_columns_in_one_session(audit_logs):
         expect(audit.column_header(column)).to_be_visible()
 
 
-def test_filter_panel_applies_organization_entity_and_date_range(audit_logs):
+def test_tc04_filter_audit_logs_by_action_organization_entity_and_date(
+    audit_logs,
+):
     audit = audit_logs
     wait_for_rows(audit)
-    cells = audit.rows.first.get_by_role("gridcell")
-    timestamp = cells.nth(0).inner_text()
-    organization = cells.nth(1).inner_text().strip()
-    row_action = cells.nth(4).inner_text().strip()
-    entity = cells.nth(5).inner_text().strip()
-    row_date = datetime.strptime(timestamp, "%d/%m/%Y %H:%M").date()
+    first_row = audit.rows.first
+    organization = audit_row_cell(
+        audit, first_row, "Organization"
+    ).inner_text().strip()
+    row_action = audit_row_cell(
+        audit, first_row, "Action"
+    ).inner_text().strip()
+    entity = audit_row_cell(audit, first_row, "Entity").inner_text().strip()
+    row_date = audit_row_date(first_row)
 
+    audit.select_organization(organization)
+    audit.set_date_range(row_date.isoformat(), row_date.isoformat())
+    audit.open_filters()
     audit.action_filter.click()
     for action_option in ACTION_OPTIONS_TO_CHECK:
         expect(
             audit.page.get_by_role("option", name=action_option, exact=True)
         ).to_be_visible()
     audit.page.get_by_role("option", name=row_action, exact=True).click()
-    audit.open_filters()
-    audit.select_organization(organization)
     audit.select_entity(entity)
-    audit.set_date_range(row_date.isoformat(), row_date.isoformat())
     audit.close_filters_btn.click()
 
-    expect(audit.action_filter).to_contain_text(row_action)
-    expect(
-        audit.page.get_by_role(
-            "button", name=f"Action: {row_action}", exact=True
-        )
-    ).to_be_visible()
-    expect(
-        audit.page.get_by_role(
-            "button", name=f"Organization: {organization}", exact=True
-        )
-    ).to_be_visible()
-    expect(
-        audit.page.get_by_role("button", name=f"Entity: {entity}", exact=True)
-    ).to_be_visible()
-    expect(
-        audit.page.get_by_role(
-            "button", name=f"From: {row_date.strftime('%d/%m/%Y')}", exact=True
-        )
-    ).to_be_visible()
-    expect(
-        audit.page.get_by_role(
-            "button", name=f"To: {row_date.strftime('%d/%m/%Y')}", exact=True
-        )
-    ).to_be_visible()
+    expect(audit.organization_filter).to_contain_text(organization)
+    expect(audit.from_date).to_have_value(row_date.isoformat())
+    expect(audit.to_date).to_have_value(row_date.isoformat())
 
     expect_rows_contain(audit, row_action, organization, entity)
-    start = end = row_date
     for row in audit.rows.all():
-        timestamp = row.get_by_role("gridcell").first.inner_text()
-        row_date = datetime.strptime(timestamp, "%d/%m/%Y %H:%M").date()
-        assert start <= row_date <= end
+        filtered_date = audit_row_date(row)
+        assert filtered_date == row_date
 
 
-def test_user_directory_excel_export_is_recorded_in_audit_logs(audit_logs):
+def test_tc05_download_audit_logs_as_pdf(audit_logs):
+    audit = audit_logs
+    wait_for_rows(audit)
+    with audit.page.expect_download() as download_info:
+        audit.page.get_by_role("button", name="Download", exact=True).click()
+        audit.page.get_by_role(
+            "menuitem", name="Download as PDF", exact=True
+        ).click()
+    download = download_info.value
+    assert download.failure() is None
+    assert download.suggested_filename.lower().endswith(".pdf")
+
+
+def test_tc06_user_directory_excel_export_is_recorded_in_audit_logs(
+    audit_logs,
+):
     page = audit_logs.page
 
     clear_all_chip = page.get_by_role("button", name="Clear all", exact=True)

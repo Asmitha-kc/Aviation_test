@@ -19,7 +19,7 @@ class AuditLogsPage(BasePage):
             "combobox", name=re.compile(r"^Action(?:\s+.*)?$", re.I)
         )
         self.organization_filter = page.get_by_role(
-            "combobox", name=re.compile(r"^Organization$", re.I)
+            "combobox", name=re.compile(r"^Organization(?:\s+.*)?$", re.I)
         )
         self.entity_filter = page.get_by_role(
             "combobox", name=re.compile(r"^Entity$", re.I)
@@ -81,6 +81,10 @@ class AuditLogsPage(BasePage):
             self.clear_search_btn.click()
         else:
             self.search_box.fill("")
+
+    def fill_actor_search(self, name):
+        self.search_box.click()
+        self.search_box.fill(name)
 
     # ---------- view details ----------
     def open_first_log(self):
@@ -148,3 +152,47 @@ class AuditLogsPage(BasePage):
 
     def show_all_columns(self):
         self.show_all_btn.click()
+
+    # ---------- recorded audit-log flow ----------
+    def go_to_dashboard(self):
+        self.page.goto(f"{BASE_URL}/dashboard")
+
+    def click_audit_logs_navigation(self):
+        self.page.get_by_role("button", name="Audit Logs").click()
+
+    def click_option(self, name):
+        self.page.get_by_role("option", name=name, exact=True).click()
+
+    def click_filter_panel_backdrop(self, text):
+        self.page.locator("div").filter(has_text=text).nth(1).click()
+
+    def download_pdf(self):
+        self.page.get_by_role("button", name="Download").click()
+        with self.page.expect_download() as download_info:
+            self.page.get_by_role(
+                "menuitem", name="Download as PDF"
+            ).click()
+        return download_info.value
+
+    def click_button(self, name):
+        self.page.get_by_role("button", name=name).click()
+
+    def click_text(self, text):
+        self.page.get_by_text(text).click()
+
+    def fill_date_range(self, start_date, end_date):
+        self.from_date.fill(start_date)
+        self.to_date.fill(end_date)
+
+    def clear_date_range(self):
+        self.from_date.fill("")
+        self.to_date.fill("")
+
+    def hide_recorded_columns(self, columns):
+        self.open_columns()
+        for column in columns:
+            self.column_checkbox(column).uncheck()
+
+    def restore_all_columns(self):
+        self.open_columns()
+        self.show_all_columns()
